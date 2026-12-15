@@ -45,10 +45,10 @@ fun defaultMeal() = when (LocalTime.now().hour) { in 4..10 -> "Breakfast"; in 11
 
 // Approximate values - tap the pencil on My Foods to adjust to your portion.
 val presets = listOf(
-    Food(0, "Roti (1)", 120), Food(0, "Paratha (1)", 260), Food(0, "Naan (1)", 260), Food(0, "Rice (1 cup)", 200),
-    Food(0, "Biryani (1 plate)", 500), Food(0, "Daal (1 bowl)", 180), Food(0, "Chicken curry (1 bowl)", 250),
-    Food(0, "Egg, boiled (1)", 78), Food(0, "Chai with milk (1 cup)", 90), Food(0, "Samosa (1)", 260),
-    Food(0, "Banana (1)", 105), Food(0, "Apple (1)", 95), Food(0, "Milk (1 glass)", 120), Food(0, "Yogurt (1 bowl)", 100)
+    Food(0, "Roti (1)", 120, 20, 4), Food(0, "Paratha (1)", 260, 33, 5), Food(0, "Naan (1)", 260, 45, 8), Food(0, "Rice (1 cup)", 200, 44, 4),
+    Food(0, "Biryani (1 plate)", 500, 60, 20), Food(0, "Daal (1 bowl)", 180, 25, 10), Food(0, "Chicken curry (1 bowl)", 250, 8, 25),
+    Food(0, "Egg, boiled (1)", 78, 1, 6), Food(0, "Chai with milk (1 cup)", 90, 12, 3), Food(0, "Samosa (1)", 260, 28, 4),
+    Food(0, "Banana (1)", 105, 27, 1), Food(0, "Apple (1)", 95, 25, 0), Food(0, "Milk (1 glass)", 120, 12, 8), Food(0, "Yogurt (1 bowl)", 100, 8, 6)
 )
 
 @Composable
@@ -167,7 +167,7 @@ fun HistoryScreen(entries: List<Entry>, goal: Int, today: Long, onImport: (Strin
         }
         item {
             Button(onClick = {
-                val csv = "date,meal,food,qty,kcal\n" + entries.sortedBy { it.day }.joinToString("\n") { "${LocalDate.ofEpochDay(it.day)},${it.meal},\"${it.name}\",${it.qty},${it.total}" }
+                val csv = "date,meal,food,qty,kcal,carbs,protein\n" + entries.sortedBy { it.day }.joinToString("\n") { "${LocalDate.ofEpochDay(it.day)},${it.meal},\"${it.name}\",${it.qty},${it.total},${it.carbsTotal},${it.proteinTotal}" }
                 ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Calorie log").putExtra(Intent.EXTRA_TEXT, csv), "Export / back up"))
             }, modifier = Modifier.fillMaxWidth()) { Text("Export / back up (CSV)") }
         }
@@ -195,22 +195,22 @@ fun QuickAdd(foods: List<Food>, onLog: (Food, Double, String) -> Unit) {
     }
 }
 
-private val csvRow = Regex("""^(\d{4}-\d{2}-\d{2}),([^,]+),"?(.*?)"?,([0-9.]+),(\d+)$""")
+private val csvRow = Regex("""^(\d{4}-\d{2}-\d{2}),([^,]+),"?(.*?)"?,([0-9.]+),(\d+)(?:,(\d+),(\d+))?$""")
 
 /** Reads text exported by "Export / back up (CSV)". Returns merged entries, merged foods, and how many entries were new. */
 fun mergeImport(text: String, entries: List<Entry>, foods: List<Food>): Triple<List<Entry>, List<Food>, Int> {
     val parsed = text.lines().mapIndexedNotNull { i, raw ->
         val m = csvRow.matchEntire(raw.trim()) ?: return@mapIndexedNotNull null
-        val (date, meal, name, q, total) = m.destructured
+        val (date, meal, name, q, total, c, pr) = m.destructured
         val qty = q.toDoubleOrNull()?.takeIf { it > 0 } ?: return@mapIndexedNotNull null
         val day = runCatching { LocalDate.parse(date).toEpochDay() }.getOrNull() ?: return@mapIndexedNotNull null
-        Entry(System.nanoTime() + i, name.trim(), (total.toInt() / qty).roundToInt(), qty, day, meal.trim())
+        Entry(System.nanoTime() + i, name.trim(), (total.toInt() / qty).roundToInt(), qty, day, meal.trim(), ((c.toIntOrNull() ?: 0) / qty).roundToInt(), ((pr.toIntOrNull() ?: 0) / qty).roundToInt())
     }
     fun key(e: Entry) = listOf(e.day, e.meal, e.name, e.qty, e.total)
     val seen = entries.map { key(it) }.toSet()
     val fresh = parsed.filter { key(it) !in seen }
     val newFoods = fresh.distinctBy { it.name }.filter { e -> foods.none { it.name == e.name } }
-        .mapIndexed { i, e -> Food(System.nanoTime() + i, e.name, e.kcal) }
+        .mapIndexed { i, e -> Food(System.nanoTime() + i, e.name, e.kcal, e.carbs, e.protein) }
     return Triple(entries + fresh, foods + newFoods, fresh.size)
 }
 
@@ -261,6 +261,7 @@ fun CalendarCard(entries: List<Entry>, goal: Int, today: Long) {
                 if (dayEntries.isEmpty()) "Nothing logged." else "$tot of $goal kcal used · " + if (tot > goal) "${tot - goal} over" else "${goal - tot} left",
                 color = Color.Gray, fontSize = 13.sp
             )
+            if (dayEntries.isNotEmpty()) Text("Carbs ${dayEntries.sumOf { it.carbsTotal }}g · Protein ${dayEntries.sumOf { it.proteinTotal }}g", fontSize = 13.sp, color = Color.Gray)
             meals.forEach { m ->
                 val l = dayEntries.filter { it.meal == m }
                 if (l.isNotEmpty()) {
@@ -291,10 +292,10 @@ private fun sheetXml(rows: List<List<Any>>): String {
 /** Writes a real .xlsx (zip of XML parts) with two sheets: Log and Daily totals. */
 fun buildXlsx(file: File, entries: List<Entry>, goal: Int) {
     val sorted = entries.sortedBy { it.day }
-    val log = listOf<List<Any>>(listOf("Date", "Meal", "Food", "Quantity", "Kcal per unit", "Total kcal")) +
-        sorted.map { listOf<Any>(LocalDate.ofEpochDay(it.day).toString(), it.meal, it.name, it.qty, it.kcal, it.total) }
-    val daily = listOf<List<Any>>(listOf("Date", "Total kcal", "Goal", "Left (+) / Over (-)")) +
-        sorted.groupBy { it.day }.toSortedMap().map { (d, l) -> val t = l.sumOf { it.total }; listOf<Any>(LocalDate.ofEpochDay(d).toString(), t, goal, goal - t) }
+    val log = listOf<List<Any>>(listOf("Date", "Meal", "Food", "Quantity", "Kcal per unit", "Total kcal", "Carbs (g)", "Protein (g)")) +
+        sorted.map { listOf<Any>(LocalDate.ofEpochDay(it.day).toString(), it.meal, it.name, it.qty, it.kcal, it.total, it.carbsTotal, it.proteinTotal) }
+    val daily = listOf<List<Any>>(listOf("Date", "Total kcal", "Goal", "Left (+) / Over (-)", "Carbs (g)", "Protein (g)")) +
+        sorted.groupBy { it.day }.toSortedMap().map { (d, l) -> val t = l.sumOf { it.total }; listOf<Any>(LocalDate.ofEpochDay(d).toString(), t, goal, goal - t, l.sumOf { it.carbsTotal }, l.sumOf { it.proteinTotal }) }
     val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     ZipOutputStream(file.outputStream()).use { z ->
         fun put(name: String, text: String) { z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray(Charsets.UTF_8)); z.closeEntry() }
@@ -317,4 +318,46 @@ fun shareXlsx(ctx: Context, entries: List<Entry>, goal: Int) {
         .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = ClipData.newRawUri("", uri)
     ctx.startActivity(Intent.createChooser(send, "Export Excel"))
+}
+
+@Composable
+fun MacroBar(label: String, v: Int, target: Int, color: Color) {
+    Column {
+        Row { Text(label, Modifier.weight(1f), fontSize = 13.sp); Text("$v / $target g", fontSize = 13.sp, color = Color.Gray) }
+        Spacer(Modifier.height(4.dp))
+        LinearProgressIndicator(progress = { (v.toFloat() / target.coerceAtLeast(1)).coerceIn(0f, 1f) }, color = color, trackColor = color.copy(alpha = 0.2f),
+            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
+    }
+}
+
+@Composable
+fun MacroCard(carbs: Int, protein: Int, goal: Int, goals: Pair<Int, Int>, onGoals: (Int, Int) -> Unit) {
+    val cg = goals.first.takeIf { it > 0 } ?: (goal * 0.5 / 4).roundToInt()
+    val pg = goals.second.takeIf { it > 0 } ?: (goal * 0.2 / 4).roundToInt()
+    var edit by remember { mutableStateOf(false) }
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Macros today", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { edit = true }) { Text("Targets ✎", fontSize = 12.sp) }
+            }
+            MacroBar("🌾 Carbohydrates", carbs, cg, Color(0xFFFFA726))
+            MacroBar("💪 Protein", protein, pg, Color(0xFF5C6BC0))
+        }
+    }
+    if (edit) {
+        var c by remember { mutableStateOf(cg.toString()) }
+        var p by remember { mutableStateOf(pg.toString()) }
+        val num = KeyboardOptions(keyboardType = KeyboardType.Number)
+        AlertDialog(onDismissRequest = { edit = false }, title = { Text("Daily macro targets") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(c, { c = it.filter(Char::isDigit) }, label = { Text("Carbs (g)") }, singleLine = true, keyboardOptions = num)
+                    OutlinedTextField(p, { p = it.filter(Char::isDigit) }, label = { Text("Protein (g)") }, singleLine = true, keyboardOptions = num)
+                    Text("Auto targets: 50% of your calories from carbs, 20% from protein.", fontSize = 12.sp, color = Color.Gray)
+                }
+            },
+            confirmButton = { Button(onClick = { onGoals(c.toIntOrNull() ?: 0, p.toIntOrNull() ?: 0); edit = false }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { onGoals(0, 0); edit = false }) { Text("Reset to auto") } })
+    }
 }
