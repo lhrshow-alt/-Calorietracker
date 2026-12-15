@@ -10,6 +10,8 @@ import java.util.zip.ZipOutputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +31,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -38,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 val meals = listOf("Breakfast", "Lunch", "Dinner", "Snack")
@@ -360,4 +365,73 @@ fun MacroCard(carbs: Int, protein: Int, goal: Int, goals: Pair<Int, Int>, onGoal
             confirmButton = { Button(onClick = { onGoals(c.toIntOrNull() ?: 0, p.toIntOrNull() ?: 0); edit = false }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { onGoals(0, 0); edit = false }) { Text("Reset to auto") } })
     }
+}
+
+@Composable
+fun RingTile(label: String, eaten: Int, target: Int, unit: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val frac by animateFloatAsState((eaten.toFloat() / target.coerceAtLeast(1)).coerceIn(0f, 1f), tween(800), label = "tile")
+    val over = eaten > target
+    val c = if (over) Color(0xFFD32F2F) else color
+    Column(modifier.clickable { onClick() }.padding(2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val sw = size.width * 0.12f
+                val st = Stroke(sw, cap = StrokeCap.Round)
+                val tl = Offset(sw / 2, sw / 2); val sz = Size(size.width - sw, size.height - sw)
+                drawArc(Color.Gray.copy(alpha = 0.25f), -90f, 360f, false, tl, sz, style = st)
+                drawArc(c, -90f, 360f * frac, false, tl, sz, style = st)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${abs(target - eaten)}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c)
+                Text(if (over) "over" else "left", fontSize = 10.sp, color = Color.Gray)
+            }
+        }
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Text("$eaten / $target $unit", fontSize = 11.sp, color = Color.Gray)
+    }
+}
+
+@Composable
+fun MacroGoalsDialog(carbs: Int, protein: Int, onClose: () -> Unit, onSave: (Int, Int) -> Unit) {
+    var c by remember { mutableStateOf(carbs.toString()) }
+    var p by remember { mutableStateOf(protein.toString()) }
+    val num = KeyboardOptions(keyboardType = KeyboardType.Number)
+    AlertDialog(onDismissRequest = onClose, title = { Text("Daily targets") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(c, { c = it.filter(Char::isDigit) }, label = { Text("Carbs (g)") }, singleLine = true, keyboardOptions = num)
+                OutlinedTextField(p, { p = it.filter(Char::isDigit) }, label = { Text("Protein (g)") }, singleLine = true, keyboardOptions = num)
+                Text("Auto targets: 50% of your calories from carbs, 20% from protein. Calories target: tap the Calories ring.", fontSize = 12.sp, color = Color.Gray)
+            }
+        },
+        confirmButton = { Button(onClick = { onSave(c.toIntOrNull() ?: 0, p.toIntOrNull() ?: 0); onClose() }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { onSave(0, 0); onClose() }) { Text("Reset to auto") } })
+}
+
+@Composable
+fun CustomEntryDialog(onClose: () -> Unit, onAdd: (Food, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var k by remember { mutableStateOf("") }
+    var c by remember { mutableStateOf("") }
+    var p by remember { mutableStateOf("") }
+    var meal by remember { mutableStateOf(defaultMeal()) }
+    val num = KeyboardOptions(keyboardType = KeyboardType.Number)
+    AlertDialog(onDismissRequest = onClose, title = { Text("Add custom entry") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("What did you eat? (optional)") }, singleLine = true)
+                OutlinedTextField(k, { k = it.filter(Char::isDigit) }, label = { Text("Calories (kcal)") }, singleLine = true, keyboardOptions = num)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(c, { c = it.filter(Char::isDigit) }, label = { Text("Carbs (g)") }, singleLine = true, keyboardOptions = num, modifier = Modifier.weight(1f))
+                    OutlinedTextField(p, { p = it.filter(Char::isDigit) }, label = { Text("Protein (g)") }, singleLine = true, keyboardOptions = num, modifier = Modifier.weight(1f))
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(meals) { m -> FilterChip(selected = meal == m, onClick = { meal = m }, label = { Text(m, fontSize = 12.sp) }) } }
+            }
+        },
+        confirmButton = {
+            Button(enabled = (k.toIntOrNull() ?: 0) + (c.toIntOrNull() ?: 0) + (p.toIntOrNull() ?: 0) > 0, onClick = {
+                onAdd(Food(0, name.trim().ifBlank { "Custom" }, k.toIntOrNull() ?: 0, c.toIntOrNull() ?: 0, p.toIntOrNull() ?: 0), meal); onClose()
+            }) { Text("Add") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
 }

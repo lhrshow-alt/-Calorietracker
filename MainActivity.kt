@@ -144,6 +144,12 @@ fun Dashboard(foods: List<Food>, all: List<Entry>, day: Long, goal: Int, water: 
     val today = all.filter { it.day == day }
     val eaten = today.sumOf { it.total }
     val sorted = foods.sortedByDescending { f -> all.count { it.name == f.name } }
+    val carbsEaten = today.sumOf { it.carbsTotal }
+    val protEaten = today.sumOf { it.proteinTotal }
+    val carbsTarget = macroGoals.first.takeIf { it > 0 } ?: (goal * 0.5 / 4).roundToInt()
+    val protTarget = macroGoals.second.takeIf { it > 0 } ?: (goal * 0.2 / 4).roundToInt()
+    var editMacros by remember { mutableStateOf(false) }
+    var custom by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf<Food?>(null) }
     var editGoal by remember { mutableStateOf(false) }
 
@@ -153,7 +159,14 @@ fun Dashboard(foods: List<Food>, all: List<Entry>, day: Long, goal: Int, water: 
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     Text("Today", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(12.dp))
-                    Card(shape = RoundedCornerShape(150.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surface)) { Box(Modifier.padding(10.dp)) { Ring(eaten, goal) } }
+                    Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surface)) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            RingTile("Calories", eaten, goal, "kcal", Color(0xFF2E7D32), Modifier.weight(1f)) { editGoal = true }
+                            RingTile("Carbs", carbsEaten, carbsTarget, "g", Color(0xFFFFA726), Modifier.weight(1f)) { editMacros = true }
+                            RingTile("Protein", protEaten, protTarget, "g", Color(0xFF5C6BC0), Modifier.weight(1f)) { editMacros = true }
+                        }
+                    }
+                    Text("Tap a ring to change its daily target", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
                 }
             }
         }
@@ -164,8 +177,8 @@ fun Dashboard(foods: List<Food>, all: List<Entry>, day: Long, goal: Int, water: 
                 Stat("Remaining", "${(goal - eaten).coerceAtLeast(0)}", Modifier.weight(1f))
             }
         }
-        item { MacroCard(today.sumOf { it.carbsTotal }, today.sumOf { it.proteinTotal }, goal, macroGoals, onMacroGoals) }
         item { QuickAdd(sorted, onLog) }
+        item { OutlinedButton(onClick = { custom = true }, modifier = Modifier.fillMaxWidth()) { Text("✚ Add custom entry (kcal, carbs, protein)") } }
         item { WaterCard(water, onWater) }
         item { if (all.any { it.day == day - 1 }) OutlinedButton(onClick = onCopyYesterday, modifier = Modifier.fillMaxWidth()) { Text("↻ Same as yesterday") } }
         item { Text("What did you eat?", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
@@ -215,6 +228,8 @@ fun Dashboard(foods: List<Food>, all: List<Entry>, day: Long, goal: Int, water: 
             dismissButton = { TextButton(onClick = { pick = null }) { Text("Cancel") } })
     }
     if (editGoal) GoalDialog(goal, { editGoal = false }, onGoal)
+    if (editMacros) MacroGoalsDialog(carbsTarget, protTarget, { editMacros = false }, onMacroGoals)
+    if (custom) CustomEntryDialog({ custom = false }) { f, m -> onLog(f, 1.0, m) }
 }
 
 fun qtyText(q: Double) = if (q % 1.0 == 0.0) q.toInt().toString() else q.toString()
